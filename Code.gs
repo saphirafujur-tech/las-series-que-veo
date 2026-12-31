@@ -23,7 +23,7 @@ function row_(p){
  const date=val('Lanzamiento','date');
  const formula=val('Nota','formula');
  return {id:p.id,url:p.url,title:plain(val('Nombre','title')),state:(val('Estado','status')||{}).name||'',
- launch:date&&date.start||'',trama:val('Trama','number')??null,personajes:val('Personajes','number')??null,
+ launch:date&&date.start||'',completed:(val('Completado','date')||{}).start||'',trama:val('Trama','number')??null,personajes:val('Personajes','number')??null,
  tecnica:val('Tecnica','number')??null,impacto:val('Impacto','number')??null,
  nota:formula&&formula.type==='number'?formula.number:null,
  cover:file&&((file.file||{}).url||(file.external||{}).url)||''};
@@ -52,6 +52,7 @@ function saveSeries(id,r){
   if(!options.some(o=>o.name===r.state))throw new Error('Estado no reconocido.');
   add('Estado','status',{name:r.state});
  }
+ if(r.completed!==undefined){if(r.completed&&!/^\d{4}-\d{2}-\d{2}$/.test(r.completed))throw new Error('Fecha de finalización no válida.');add('Completado','date',r.completed?{start:r.completed}:null);}
  if(r.launch!==undefined){if(r.launch&&!/^\d{4}-\d{2}-\d{2}$/.test(r.launch))throw new Error('Fecha no válida.');add('Lanzamiento','date',r.launch?{start:r.launch}:null);}
  [['Trama','trama'],['Personajes','personajes'],['Tecnica','tecnica'],['Impacto','impacto']].forEach(([name,key])=>{
   if(r[key]===undefined)return;const n=r[key]===''||r[key]===null?null:Number(r[key]);
