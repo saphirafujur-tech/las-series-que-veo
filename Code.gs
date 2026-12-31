@@ -55,7 +55,7 @@ function saveSeries(id,r){
  if(r.launch!==undefined){if(r.launch&&!/^\d{4}-\d{2}-\d{2}$/.test(r.launch))throw new Error('Fecha no válida.');add('Lanzamiento','date',r.launch?{start:r.launch}:null);}
  [['Trama','trama'],['Personajes','personajes'],['Tecnica','tecnica'],['Impacto','impacto']].forEach(([name,key])=>{
   if(r[key]===undefined)return;const n=r[key]===''||r[key]===null?null:Number(r[key]);
-  if(n!==null&&!Number.isFinite(n))throw new Error('Valor no válido en '+name);
+  if(n!==null&&(!Number.isFinite(n)||n<1||n>5))throw new Error('La puntuación de '+name+' debe estar entre 1 y 5.');
   add(name,'number',n);
  });
  let page;
