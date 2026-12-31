@@ -1,5 +1,5 @@
-const SERIES_SOURCE = '219a9075-3e17-830b-9240-877825af7ac1';
-const FIELD_NAMES = ['Serie','Año de lanzamiento','Género','Plataforma','Valoración','Visualizada','Favorita','Próximo capítulo lo veré'];
+// Las series que veo · Notion Media
+const SERIES_SOURCE = '2dda9075-3e17-811e-820f-000b316c4429';
 function doGet(){return HtmlService.createHtmlOutputFromFile('Index').setTitle('Las series que veo').addMetaTag('viewport','width=device-width, initial-scale=1');}
 function notion_(path,method,body){
  const token=PropertiesService.getScriptProperties().getProperty('NOTION_TOKEN');
@@ -17,55 +17,54 @@ function source_(){
  return id;
 }
 function row_(p){
- const v=p.properties||{},get=(n,t)=>v[n]&&v[n][t];
- const plain=a=>(a||[]).map(x=>x.plain_text||'').join('');
- const file=(get('Carátula','files')||[])[0]||p.cover;
- return {id:p.id,url:p.url,title:plain(get('Serie','title')),year:get('Año de lanzamiento','number')||null,
- genres:(get('Género','multi_select')||[]).map(x=>x.name),platform:(get('Plataforma','select')||{}).name||'',
- rating:(get('Valoración','select')||{}).name||'',seen:!!get('Visualizada','checkbox'),favorite:!!get('Favorita','checkbox'),
- date:(get('Próximo capítulo lo veré','date')||{}).start||'',cover:file&&((file.file||{}).url||(file.external||{}).url)||''};
+ const v=p.properties||{}, val=(n,t)=>v[n]&&v[n][t];
+ const plain=a=>(a||[]).map(x=>x.plain_text||((x.text||{}).content)||'').join('');
+ const file=(val('Portada','files')||[])[0]||p.cover;
+ const date=val('Lanzamiento','date');
+ const formula=val('Nota','formula');
+ return {id:p.id,url:p.url,title:plain(val('Nombre','title')),state:(val('Estado','status')||{}).name||'',
+ launch:date&&date.start||'',trama:val('Trama','number')??null,personajes:val('Personajes','number')??null,
+ tecnica:val('Tecnica','number')??null,impacto:val('Impacto','number')??null,
+ nota:formula&&formula.type==='number'?formula.number:null,
+ cover:file&&((file.file||{}).url||(file.external||{}).url)||''};
 }
 function listSeries(){
  const id=source_(),all=[];let cursor;
- do{const body={page_size:100};if(cursor)body.start_cursor=cursor;
- const r=notion_('data_sources/'+id+'/query','post',body);
- (r.results||[]).filter(p=>p.object==='page'&&!p.archived&&!p.in_trash).forEach(p=>all.push(row_(p)));
- cursor=r.has_more?r.next_cursor:null;
- }while(cursor&&all.length<1000);
- if(cursor)throw new Error('Hay más de 1000 fichas. Se necesita paginación adicional para cargar todas.');
+ do{
+  const body={page_size:100,filter:{property:'Tipo',select:{equals:'Serie'}}};
+  if(cursor)body.start_cursor=cursor;
+  const r=notion_('data_sources/'+id+'/query','post',body);
+  (r.results||[]).filter(p=>p.object==='page'&&!p.archived&&!p.in_trash&&((((p.properties||{}).Tipo||{}).select||{}).name==='Serie')).forEach(p=>all.push(row_(p)));
+  cursor=r.has_more?r.next_cursor:null;
+ }while(cursor);
  return all;
 }
-function saveSeries(id,r,cover){
- if(!r||!String(r.title||'').trim())throw new Error('Escribe el nombre de la serie.');
+function saveSeries(id,r){
+ if(!r||!String(r.title||'').trim())throw new Error('Escribe el nombre.');
  const source=source_(),schema=notion_('data_sources/'+source,'get').properties||{},props={};
- const add=(name,type,value)=>{if(schema[name]&&schema[name].type===type)props[name]={[type]:value};};
- const choices=(name,type)=>(((schema[name]||{})[type]||{}).options||[]).map(o=>o.name);
- const title=String(r.title).trim().slice(0,250);
- add('Serie','title',[{text:{content:title}}]);
- const year=r.year==null||r.year===''?null:Number(r.year);
- if(year!==null&&(!Number.isInteger(year)||year<1900||year>2100))throw new Error('Año no válido.');
- add('Año de lanzamiento','number',year);
- const genres=Array.isArray(r.genres)?r.genres:[];
- if(genres.some(g=>!choices('Género','multi_select').includes(g)))throw new Error('Género no reconocido en Notion.');
- add('Género','multi_select',genres.map(name=>({name:name})));
- [['Plataforma',r.platform],['Valoración',r.rating]].forEach(([name,val])=>{
-  if(val&&!choices(name,'select').includes(val))throw new Error('La opción de '+name+' no existe en Notion.');
-  add(name,'select',val?{name:val}:null);
+ const add=(name,type,value)=>{if(!schema[name]||schema[name].type!==type)throw new Error('Revisa la columna '+name+' en Notion.');props[name]={[type]:value};};
+ add('Nombre','title',[{text:{content:String(r.title).trim().slice(0,250)}}]);
+ const choices=(((schema.Tipo||{}).select||{}).options||[]).map(o=>o.name);
+ if(!choices.includes('Serie'))throw new Error('Falta la opción Serie en Tipo.');
+ if(!id)add('Tipo','select',{name:'Serie'});
+ if(r.state!==undefined){
+  const options=Object.values(((schema.Estado||{}).status||{}).groups||{}).flat();
+  if(!options.some(o=>o.name===r.state))throw new Error('Estado no reconocido.');
+  add('Estado','status',{name:r.state});
+ }
+ if(r.launch!==undefined){if(r.launch&&!/^\d{4}-\d{2}-\d{2}$/.test(r.launch))throw new Error('Fecha no válida.');add('Lanzamiento','date',r.launch?{start:r.launch}:null);}
+ [['Trama','trama'],['Personajes','personajes'],['Tecnica','tecnica'],['Impacto','impacto']].forEach(([name,key])=>{
+  if(r[key]===undefined)return;const n=r[key]===''||r[key]===null?null:Number(r[key]);
+  if(n!==null&&!Number.isFinite(n))throw new Error('Valor no válido en '+name);
+  add(name,'number',n);
  });
- add('Visualizada','checkbox',!!r.seen);add('Favorita','checkbox',!!r.favorite);
- if(r.date&&!/^\d{4}-\d{2}-\d{2}$/.test(r.date))throw new Error('Fecha no válida.');
- add('Próximo capítulo lo veré','date',r.date?{start:r.date}:null);
- if(cover){if(!/^https:\/\/[^\s]+$/i.test(cover))throw new Error('URL de carátula no válida.');
-  add('Carátula','files',[{name:'Carátula',type:'external',external:{url:cover}}]);}
- if(!props.Serie)throw new Error('No se encuentra la propiedad Serie.');
  let page;
  if(id){
   if(!/^[a-f0-9-]{32,36}$/i.test(id))throw new Error('ID no válido.');
   const current=notion_('pages/'+id,'get'),norm=s=>String(s||'').replace(/-/g,'').toLowerCase();
-  if(norm((current.parent||{}).data_source_id)!==norm(source))throw new Error('La ficha no pertenece a Series.');
-  if(cover&&((((current.properties||{})['Carátula']||{}).files)||[]).length)throw new Error('Cambia la carátula existente desde Notion para conservar sus archivos.');
+  if(norm((current.parent||{}).data_source_id)!==norm(source)||(((((current.properties||{}).Tipo||{}).select)||{}).name!=='Serie'))throw new Error('La ficha no pertenece a las series de Media.');
   page=notion_('pages/'+id,'patch',{properties:props});
  }else page=notion_('pages','post',{parent:{type:'data_source_id',data_source_id:source},properties:props});
  return row_(page);
 }
-function testSeriesConnection(){console.log('Conexión correcta. Fichas: '+listSeries().length);}
+function testSeriesConnection(){const rows=listSeries();console.log('Conexión correcta. Series: '+rows.length);}
