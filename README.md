@@ -1,18 +1,19 @@
 # Las series que veo
 
-Videoteca personal con portada de cafetería, fichas, filtros, favoritos, valoración y próximas fechas.
+Videoteca personal con portada de cafetería.
 
 ## GitHub Pages
-En Settings → Pages → Build and deployment, elige Deploy from a branch, rama genially y /(root). Guarda. Cuando termine la publicación, GitHub mostrará Visit site.
+En Settings → Pages → Build and deployment, elige Deploy from a branch, rama genially y /(root). Guarda. La dirección prevista es https://saphirafujur-tech.github.io/las-series-que-veo/.
 
-La dirección prevista es https://saphirafujur-tech.github.io/las-series-que-veo/ si mantienes ese nombre y la configuración normal de Pages.
+En GitHub Pages los datos son locales a cada navegador. Exporta una copia JSON para conservarlos y llevarlos a otro dispositivo. Para sincronizar con Notion usa la aplicación web de Apps Script.
 
-En Pages los datos se guardan en localStorage de cada navegador. Exporta una copia JSON desde la app e impórtala en otro dispositivo. No subas datos privados al repositorio público.
-
-## Conectar con Notion mediante Apps Script
+## Conectar con Notion
 1. Crea un proyecto de Apps Script. Copia Code.gs y el contenido de index.html a un archivo HTML llamado Index.
-2. En Configuración del proyecto → Propiedades del script añade NOTION_TOKEN con el token de tu integración de Notion. Comparte con esa integración la base Series y concede lectura, inserción y actualización. Nunca pegues el token en GitHub ni en el HTML.
-3. Ejecuta testSeriesConnection y autoriza los permisos de Google solicitados. El ID de fuente predeterminado es el de tu base Series. Puedes cambiarlo mediante SERIES_SOURCE_ID.
-4. Implementar → Nueva implementación → Aplicación web. Ejecutar como tú y restringir el acceso a tu cuenta. Abre la URL /exec para guardar directamente en Notion.
+2. En Notion crea una conexión interna Las Series Que Veo, con permisos de lectura, inserción y actualización. Dale acceso a la base Media.
+3. En Configuración del proyecto → Propiedades del script añade NOTION_TOKEN con el token de esa conexión. No lo compartas ni lo publiques en GitHub. SERIES_SOURCE_ID es opcional, el código ya incluye la fuente de Media.
+4. Ejecuta testSeriesConnection y autoriza los permisos de Google solicitados. El registro mostrará cuántas series se encontraron.
+5. Implementar → Nueva implementación → Aplicación web. Ejecutar como tú y restringir el acceso a tu cuenta. Abre la URL /exec para guardar en Notion.
 
-GitHub Pages es una versión estática independiente. No ejecuta Apps Script ni accede a Notion. Para el guardado en Notion usa la aplicación web de Apps Script. Puedes enlazar su URL /exec desde Google Sites.
+La app conectada filtra Tipo = Serie y crea fichas con ese tipo. Usa Nombre, Estado, Lanzamiento, Trama, Personajes, Tecnica e Impacto. Los demás tipos quedan intactos. Las carátulas existentes se muestran cuando Notion proporciona una URL de imagen válida. La nota calculada por Notion se muestra cuando es numérica.
+
+No publiques tokens ni datos privados en el repositorio. La versión de Apps Script no escribe en Google Sheets.
