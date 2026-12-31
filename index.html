@@ -19,6 +19,15 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <div class="hero" role="img" aria-label="Series, mi videoteca de series, con un sofá naranja en una cafetería"></div>
 <div class="heading"><div><h1>Las series que veo</h1><p class="muted">Mi videoteca personal</p></div><button class="primary" id="add">+ Añadir serie</button></div>
 <div class="stats"><div class="stat"><b id="total">0</b><small>Series</small></div><div class="stat"><b id="watch">0</b><small>Visualizadas</small></div><div class="stat"><b id="fav">0</b><small>Favoritas</small></div><div class="stat"><b id="next">0</b><small>Próximas fechas</small></div></div>
+<section id="ranking" style="border:1px solid var(--line);border-radius:16px;padding:16px;margin:20px 0;background:var(--panel)">
+<h2>🏆 Premios de mi videoteca</h2>
+<p class="muted">Clasificación por fecha de finalización y media de la rúbrica.</p>
+<div class="tools"><label>Periodo <select id="rankMode"><option value="month">Mes</option><option value="year">Año</option></select></label>
+<label id="monthLabel">Mes <input type="month" id="rankMonth"></label>
+<label id="yearLabel" hidden>Año <input type="number" id="rankYear" min="1900" max="2100"></label></div>
+<p id="rankWinner" class="stars" aria-live="polite"></p>
+<ol id="rankList"></ol><small id="rankNote"></small>
+</section>
 <h2>Mi estantería</h2>
 <div class="tools"><input type="search" id="search" placeholder="Buscar serie" aria-label="Buscar serie"><select id="filter" aria-label="Filtrar"><option value="">Todas</option><option value="fav">Favoritas</option><option value="seen">Visualizadas</option><option value="pending">Pendientes</option></select><select id="platform" aria-label="Plataforma"><option value="">Todas las plataformas</option></select></div>
 <p id="status" class="muted" role="status"></p><p id="error" class="error" role="alert"></p>
@@ -68,6 +77,8 @@ if(connected){
  const state=el('select');state.id='mediaState';['Sin empezar','En curso','Pausado','Acabado','Abandonado'].forEach(v=>option(state,v));box.append(state);
  const dateLabel=el('label','Lanzamiento');dateLabel.htmlFor='launch';box.append(dateLabel);
  const date=el('input');date.type='date';date.id='launch';box.append(date);
+ const doneLabel=el('label','Fecha de finalización');doneLabel.htmlFor='completed';box.append(doneLabel);
+ const done=el('input');done.type='date';done.id='completed';box.append(done);
 
  $('title').after(box);
 }
@@ -101,8 +112,33 @@ function fillRubric(r){
  });preview();
 }
 function readRubric(){return Object.fromEntries(rubricKeys.map(k=>[k,$(k).value===''?null:Number($(k).value)]))}
+function localDay(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+if(!connected){
+ const l=el('label','Fecha de finalización');l.htmlFor='completed';
+ const n=el('input');n.type='date';n.id='completed';$('date').after(l,n);
+}
+const todayRank=localDay();$('rankMonth').value=todayRank.slice(0,7);$('rankYear').value=todayRank.slice(0,4);
+function renderRanking(){
+ const yearly=$('rankMode').value==='year';
+ $('monthLabel').hidden=yearly;$('yearLabel').hidden=!yearly;
+ const period=yearly?$('rankYear').value:$('rankMonth').value;
+ const valid=yearly?/^\d{4}$/.test(period):/^\d{4}-\d{2}$/.test(period);
+ const complete=rows.filter(r=>rubricKeys.every(k=>typeof r[k]==='number'&&Number.isFinite(r[k])&&r[k]>=1&&r[k]<=5));
+ const eligible=complete.filter(r=>/^\d{4}-\d{2}-\d{2}$/.test(r.completed||''));
+ const ranked=valid?eligible.filter(r=>r.completed.startsWith(period)).map(r=>({r,score:rubricKeys.reduce((a,k)=>a+r[k],0)/4})).sort((a,b)=>b.score-a.score||a.r.title.localeCompare(b.r.title,'es')):[];
+ const list=$('rankList');list.replaceChildren();
+ $('rankWinner').textContent=ranked.length?'🏆 '+ranked.filter(x=>x.score===ranked[0].score).map(x=>x.r.title).join(' · ')+' — '+ranked[0].score.toFixed(2).replace('.',',')+'/5':'Sin series puntuadas para este periodo.';
+ let last=null,place=0;
+ ranked.forEach((x,i)=>{if(x.score!==last){place=i+1;last=x.score}
+ const li=el('li');li.value=place;const b=el('button',x.r.title);b.type='button';b.onclick=()=>open(x.r);
+ li.append(b,document.createTextNode(' · '+x.score.toFixed(2).replace('.',',')+'/5 · '+x.r.completed));list.append(li)});
+ const missing=complete.length-eligible.length;
+ $('rankNote').textContent=missing?missing+' series con nota completa carecen de fecha de finalización. Añádela desde su ficha.':'Se incluyen fichas con fecha de finalización y los cuatro criterios puntuados. Los empates comparten puesto.';
+}
+['rankMode','rankMonth','rankYear'].forEach(k=>$(k).addEventListener('change',renderRanking));
 function seen(r){return connected?r.state==='Acabado':!!r.seen}
 function render(){
+ renderRanking();
  $('total').textContent=rows.length;$('watch').textContent=rows.filter(seen).length;
  $('fav').textContent=connected?rows.filter(r=>r.state==='En curso').length:rows.filter(r=>r.favorite).length;
  if(connected){$('fav').nextElementSibling.textContent='En curso';$('watch').nextElementSibling.textContent='Acabadas';$('next').textContent='—';$('next').nextElementSibling.textContent='Sincronización Notion';
@@ -125,7 +161,7 @@ function render(){
 }
 function open(r){
  if(busy)return;editing=r||null;$('editorTitle').textContent=r?'Editar serie':'Nueva serie';
- $('title').value=r?.title||'';fillRubric(r);
+ $('title').value=r?.title||'';fillRubric(r);$('completed').value=(r?.completed||'').slice(0,10);
  if(connected){$('mediaState').value=r?.state||'Sin empezar';$('launch').value=(r?.launch||'').slice(0,10);
 
  }else{
@@ -142,12 +178,12 @@ $('form').onsubmit=e=>{
  e.preventDefault();if(busy)return;
  let r={title:$('title').value.trim()};if(!r.title){$('formError').textContent='Escribe el nombre.';return}
  if(connected){
- r.state=$('mediaState').value;r.launch=$('launch').value;
+ r.state=$('mediaState').value;r.launch=$('launch').value;r.completed=$('completed').value;
  const scores=readRubric();rubricKeys.forEach(k=>{if(!editing||scores[k]!==editing[k])r[k]=scores[k]});
  busySet(true);google.script.run.withSuccessHandler(saved=>{busySet(false);accept(saved)}).withFailureHandler(err=>{busySet(false);$('formError').textContent='Revisa Notion antes de repetir el guardado. '+(err.message||err)}).saveSeries(editing?.id||'',r);
  }else{
  const cover=$('cover').value.trim();if(cover&&!url(cover)){$('formError').textContent='La carátula necesita una URL HTTPS válida.';return}
- Object.assign(r,readRubric(),{id:editing?.id||(typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover,genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)});
+ Object.assign(r,readRubric(),{completed:$('completed').value,id:editing?.id||(typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover,genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)});
  try{const next=rows.slice(),i=next.findIndex(x=>x.id===r.id);if(i<0)next.unshift(r);else next[i]=r;localStorage.setItem(key,JSON.stringify(next));accept(r)}catch(e){$('formError').textContent='No se pudo guardar en el navegador.'}
  }
 };
@@ -160,7 +196,7 @@ $('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
  const data=JSON.parse(await file.text());if(!Array.isArray(data)||!data.every(r=>r&&typeof r.id==='string'&&typeof r.title==='string'&&Array.isArray(r.genres)))throw new Error('Copia no válida.');
  if(connected){msg('La importación solo está disponible en modo local.');return}
  if(!confirm('¿Sustituir las fichas locales?'))return;
- const clean=data.map(r=>({id:r.id,title:r.title.slice(0,250),year:Number(r.year)||null,platform:String(r.platform||''),rating:String(r.rating||''),seen:!!r.seen,favorite:!!r.favorite,date:String(r.date||''),cover:url(r.cover),genres:r.genres.filter(g=>genres.includes(g)),...Object.fromEntries(rubricKeys.map(k=>[k,typeof r[k]==='number'&&r[k]>=1&&r[k]<=5?r[k]:null]))}));
+ const clean=data.map(r=>({id:r.id,title:r.title.slice(0,250),year:Number(r.year)||null,platform:String(r.platform||''),rating:String(r.rating||''),seen:!!r.seen,favorite:!!r.favorite,date:String(r.date||''),completed:/^\d{4}-\d{2}-\d{2}$/.test(r.completed||'')?r.completed:'',cover:url(r.cover),genres:r.genres.filter(g=>genres.includes(g)),...Object.fromEntries(rubricKeys.map(k=>[k,typeof r[k]==='number'&&r[k]>=1&&r[k]<=5?r[k]:null]))}));
  localStorage.setItem(key,JSON.stringify(clean));rows=clean;render();msg('Copia importada.');
  }catch(err){msg('',err.message)}finally{e.target.value=''}};
 function refresh(){msg('Consultando Notion…');$('reload').disabled=true;google.script.run.withSuccessHandler(data=>{rows=data;$('reload').disabled=false;render();msg('Series cargadas de Media.')}).withFailureHandler(e=>{$('reload').disabled=false;msg('','Error de Notion: '+(e.message||e))}).listSeries()}
