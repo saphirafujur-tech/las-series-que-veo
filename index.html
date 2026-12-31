@@ -41,72 +41,101 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 </form></dialog>
 <script>
 const $=id=>document.getElementById(id);
+const connected=typeof google!=='undefined'&&!!google.script&&!!google.script.run;
 const genres=['Acción','Aventura','Bélica','Terror','Drama','Fantasía','Comedia','Policíaca','Ciencia Ficción'];
 const platforms=['Netflix','Televisión','Prime Video','HBO','rtve','Disney+','Apple TV+','Otra'];
-const connected=typeof google!=='undefined'&&!!google.script&&!!google.script.run;
 const key='series-cozy-v1';let rows=[],editing=null,busy=false;
-function el(tag,text,cls){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n}
-function url(s){try{const u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password?u.href:''}catch(e){return ''}}
-function id(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)}
-function message(s,e=''){$('status').textContent=s;$('error').textContent=e}
-function option(select,v,label){select.append(new Option(label??v,v))}
+function el(tag,t,c){const n=document.createElement(tag);if(t!=null)n.textContent=t;if(c)n.className=c;return n}
+function url(s){try{let u=new URL(s);return u.protocol==='https:'&&!u.username&&!u.password?u.href:''}catch(e){return ''}}
+function msg(s,e=''){$('status').textContent=s;$('error').textContent=e}
+function option(n,v,t){n.append(new Option(t||v,v))}
 option($('platformEdit'),'','Sin indicar');platforms.forEach(p=>{option($('platform'),p);option($('platformEdit'),p)});
 genres.forEach(g=>{const l=el('label',null,'check'),c=el('input');c.type='checkbox';c.value=g;l.append(c,document.createTextNode(g));$('genres').append(l)});
+if(connected){
+ // Los campos de Media son distintos de los campos del modo local.
+ ['year','platformEdit','rating','genres','seenEdit','favEdit','date','cover','coverHelp'].forEach(id=>{
+  const n=$(id);if(!n)return;
+  n.hidden=true;
+  const prev=n.previousElementSibling;if(prev&&prev.tagName==='LABEL'&&prev.htmlFor===id)prev.hidden=true;
+  if(n.parentElement.tagName==='LABEL')n.parentElement.hidden=true;
+ });
+ $('genres').previousElementSibling.hidden=true;
+ // Ocultar también la etiqueta de carátula y las opciones locales.
+ document.querySelectorAll('label[for="cover"],label[for="year"],label[for="platformEdit"],label[for="rating"],label[for="date"]').forEach(n=>n.hidden=true);
+ $('platform').hidden=true;
+ const box=el('div');box.id='mediaFields';
+ const label=el('label','Estado');label.htmlFor='mediaState';box.append(label);
+ const state=el('select');state.id='mediaState';['Sin empezar','En curso','Pausado','Acabado','Abandonado'].forEach(v=>option(state,v));box.append(state);
+ const dateLabel=el('label','Lanzamiento');dateLabel.htmlFor='launch';box.append(dateLabel);
+ const date=el('input');date.type='date';date.id='launch';box.append(date);
+ [['Trama','trama'],['Personajes','personajes'],['Técnica','tecnica'],['Impacto','impacto']].forEach(([name,id])=>{
+ const l=el('label',name);l.htmlFor=id;const n=el('input');n.id=id;n.type='number';n.step='any';box.append(l,n);
+ });
+ $('title').after(box);
+}
+function seen(r){return connected?r.state==='Acabado':!!r.seen}
 function render(){
- $('total').textContent=rows.length;$('watch').textContent=rows.filter(r=>r.seen).length;$('fav').textContent=rows.filter(r=>r.favorite).length;
- const today=new Date();const day=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
- $('next').textContent=rows.filter(r=>r.date&&r.date>=day).length;
+ $('total').textContent=rows.length;$('watch').textContent=rows.filter(seen).length;
+ $('fav').textContent=connected?rows.filter(r=>r.state==='En curso').length:rows.filter(r=>r.favorite).length;
+ if(connected){$('fav').nextElementSibling.textContent='En curso';$('watch').nextElementSibling.textContent='Acabadas';$('next').textContent='—';$('next').nextElementSibling.textContent='Sincronización Notion';
+ $('filter').options[1].hidden=true;$('filter').options[1].disabled=true;
+ $('filter').options[2].textContent='Acabadas';$('filter').options[3].textContent='Sin acabar';
+ }else{const d=new Date();const day=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');$('next').textContent=rows.filter(r=>r.date&&r.date>=day).length}
  const q=$('search').value.toLocaleLowerCase().trim(),f=$('filter').value,p=$('platform').value;
- const list=rows.filter(r=>(!q||r.title.toLocaleLowerCase().includes(q))&&(!p||r.platform===p)&&(!f||(f==='fav'&&r.favorite)||(f==='seen'&&r.seen)||(f==='pending'&&!r.seen)));
+ const list=rows.filter(r=>(!q||r.title.toLocaleLowerCase().includes(q))&&(!p||r.platform===p)&&(!f||(f==='fav'&&r.favorite)||(f==='seen'&&seen(r))||(f==='pending'&&!seen(r))));
  const grid=$('grid');grid.replaceChildren();
  list.forEach(r=>{
-  const b=el('button',null,'card');b.type='button';b.onclick=()=>open(r);
-  const c=el('div',null,'poster'),fallback=()=>c.replaceChildren(el('div',r.title,'fallback'));
-  if(url(r.cover)){const img=el('img');img.alt='';img.loading='lazy';img.src=url(r.cover);img.onerror=fallback;c.append(img)}else fallback();
-  const d=el('div',null,'info');d.append(el('strong',r.title),el('small',[r.year,r.platform].filter(Boolean).join(' · ')));
-  if(r.rating)d.append(el('div',r.rating,'stars'));
-  if(r.favorite)d.append(el('span','♥ Favorita','pill'));
-  d.append(el('span',r.seen?'Visualizada':'Pendiente','pill'));b.append(c,d);grid.append(b);
+ const b=el('button',null,'card');b.type='button';b.onclick=()=>open(r);
+ const c=el('div',null,'poster'),fallback=()=>c.replaceChildren(el('div',r.title,'fallback'));
+ if(url(r.cover)){const img=el('img');img.alt='';img.loading='lazy';img.src=url(r.cover);img.onerror=fallback;c.append(img)}else fallback();
+ const d=el('div',null,'info');d.append(el('strong',r.title));
+ if(connected){if(r.nota!==null&&r.nota!==undefined)d.append(el('small','Nota: '+r.nota));d.append(el('span',r.state||'Sin empezar','pill'))}
+ else{d.append(el('small',[r.year,r.platform].filter(Boolean).join(' · ')));if(r.rating)d.append(el('div',r.rating,'stars'));if(r.favorite)d.append(el('span','♥ Favorita','pill'));d.append(el('span',r.seen?'Visualizada':'Pendiente','pill'))}
+ b.append(c,d);grid.append(b);
  });
- if(!list.length)grid.append(el('p',rows.length?'No hay resultados para este filtro.':'Añade tu primera serie con el botón superior.','muted'));
+ if(!list.length)grid.append(el('p',rows.length?'No hay resultados para este filtro.':'No hay series cargadas.','muted'));
 }
 function open(r){
  if(busy)return;editing=r||null;$('editorTitle').textContent=r?'Editar serie':'Nueva serie';
- $('title').value=r?.title||'';$('year').value=r?.year||'';$('platformEdit').value=r?.platform||'';$('rating').value=r?.rating||'';
- $('seenEdit').checked=!!r?.seen;$('favEdit').checked=!!r?.favorite;$('date').value=r?.date||'';$('cover').value=connected?'':r?.cover||'';
- $('coverHelp').textContent=connected?'En Notion solo se añade si Carátula está vacía.':'Opcional. Enlace directo a una imagen.';
+ $('title').value=r?.title||'';
+ if(connected){$('mediaState').value=r?.state||'Sin empezar';$('launch').value=(r?.launch||'').slice(0,10);
+ ['trama','personajes','tecnica','impacto'].forEach(k=>$(k).value=r?.[k]??'');
+ }else{
+ $('year').value=r?.year||'';$('platformEdit').value=r?.platform||'';$('rating').value=r?.rating||'';
+ $('seenEdit').checked=!!r?.seen;$('favEdit').checked=!!r?.favorite;$('date').value=r?.date||'';$('cover').value=r?.cover||'';
  $('genres').querySelectorAll('input').forEach(c=>c.checked=!!r?.genres?.includes(c.value));
+ }
  $('notion').hidden=!(connected&&url(r?.url));if(connected&&url(r?.url))$('notion').href=url(r.url);
  $('formError').textContent='';$('editor').showModal();
 }
-function localSave(next){localStorage.setItem(key,JSON.stringify(next));rows=next}
-function accept(r){const i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;$('editor').close();render();message(connected?'Guardado en Notion.':'Guardado en este navegador.')}
-function setBusy(v){busy=v;$('save').disabled=v;$('cancel').disabled=v}
+function busySet(v){busy=v;$('save').disabled=v;$('cancel').disabled=v}
+function accept(r){let i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;$('editor').close();render();msg(connected?'Guardado en Notion.':'Guardado en este navegador.')}
 $('form').onsubmit=e=>{
  e.preventDefault();if(busy)return;
+ let r={title:$('title').value.trim()};if(!r.title){$('formError').textContent='Escribe el nombre.';return}
+ if(connected){
+ r.state=$('mediaState').value;r.launch=$('launch').value;
+ ['trama','personajes','tecnica','impacto'].forEach(k=>r[k]=$(k).value===''?null:Number($(k).value));
+ busySet(true);google.script.run.withSuccessHandler(saved=>{busySet(false);accept(saved)}).withFailureHandler(err=>{busySet(false);$('formError').textContent='Revisa Notion antes de repetir el guardado. '+(err.message||err)}).saveSeries(editing?.id||'',r);
+ }else{
  const cover=$('cover').value.trim();if(cover&&!url(cover)){$('formError').textContent='La carátula necesita una URL HTTPS válida.';return}
- const r={id:editing?.id||id(),title:$('title').value.trim(),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover:cover||editing?.cover||'',genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)};
- if(!r.title){$('formError').textContent='Escribe el nombre de la serie.';return}
- if(connected){setBusy(true);google.script.run.withSuccessHandler(saved=>{setBusy(false);accept(saved)}).withFailureHandler(err=>{setBusy(false);$('formError').textContent='No se pudo confirmar el guardado. Revisa Notion antes de repetir. '+(err.message||err)}).saveSeries(editing?.id||'',r,cover);}
- else{try{const next=rows.slice(),i=next.findIndex(x=>x.id===r.id);if(i<0)next.unshift(r);else next[i]=r;localSave(next);accept(r)}catch(e){$('formError').textContent='No se pudo guardar en el navegador.'}}
+ Object.assign(r,{id:editing?.id||crypto.randomUUID(),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover,genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)});
+ try{const next=rows.slice(),i=next.findIndex(x=>x.id===r.id);if(i<0)next.unshift(r);else next[i]=r;localStorage.setItem(key,JSON.stringify(next));accept(r)}catch(e){$('formError').textContent='No se pudo guardar en el navegador.'}
+ }
 };
 $('editor').addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 $('cancel').onclick=()=>$('editor').close();$('add').onclick=()=>open(null);
 ['search','filter','platform'].forEach(k=>$(k).addEventListener(k==='search'?'input':'change',render));
-function validRows(data){return Array.isArray(data)&&data.every(r=>r&&typeof r.title==='string'&&typeof r.id==='string'&&Array.isArray(r.genres))}
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}),a=el('a');a.href=URL.createObjectURL(blob);a.download='series-copia.json';a.click();URL.revokeObjectURL(a.href)};
 $('import').onclick=()=>$('file').click();
 $('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
- const data=JSON.parse(await file.text());if(!validRows(data))throw new Error('Formato de copia no válido.');
- if(connected){message('Para importar en Notion, crea las fichas desde el editor. La importación de copias solo está disponible en modo local.');return}
- if(!confirm('¿Sustituir las fichas locales por las de esta copia?'))return;
+ const data=JSON.parse(await file.text());if(!Array.isArray(data)||!data.every(r=>r&&typeof r.id==='string'&&typeof r.title==='string'&&Array.isArray(r.genres)))throw new Error('Copia no válida.');
+ if(connected){msg('La importación solo está disponible en modo local.');return}
+ if(!confirm('¿Sustituir las fichas locales?'))return;
  const clean=data.map(r=>({id:r.id,title:r.title.slice(0,250),year:Number(r.year)||null,platform:String(r.platform||''),rating:String(r.rating||''),seen:!!r.seen,favorite:!!r.favorite,date:String(r.date||''),cover:url(r.cover),genres:r.genres.filter(g=>genres.includes(g))}));
- localSave(clean);render();message('Copia importada.');
- }catch(err){message('',err.message)}finally{e.target.value=''}};
-function refresh(){
- if(!connected)return;message('Consultando Notion…');$('reload').disabled=true;
- google.script.run.withSuccessHandler(data=>{rows=data;$('reload').disabled=false;render();message('Fichas de Notion cargadas.')}).withFailureHandler(e=>{$('reload').disabled=false;message('','Error de Notion: '+(e.message||e))}).listSeries();
-}
-if(connected){$('reload').hidden=false;$('reload').onclick=refresh;$('storageNote').textContent='Modo Apps Script · Guardado en Notion.';refresh()}
-else{try{const data=JSON.parse(localStorage.getItem(key)||'[]');if(validRows(data))rows=data;else message('','La copia local no tiene un formato válido.')}catch(e){message('','No se pudo leer el almacenamiento local.')} $('storageNote').textContent='Modo GitHub Pages · Los datos se guardan en este navegador. Exporta una copia para conservarlos y llevarlos a otro dispositivo.';render()}
+ localStorage.setItem(key,JSON.stringify(clean));rows=clean;render();msg('Copia importada.');
+ }catch(err){msg('',err.message)}finally{e.target.value=''}};
+function refresh(){msg('Consultando Notion…');$('reload').disabled=true;google.script.run.withSuccessHandler(data=>{rows=data;$('reload').disabled=false;render();msg('Series cargadas de Media.')}).withFailureHandler(e=>{$('reload').disabled=false;msg('','Error de Notion: '+(e.message||e))}).listSeries()}
+if(connected){$('reload').hidden=false;$('reload').onclick=refresh;$('storageNote').textContent='Apps Script · Datos de Media, tipo Serie.';refresh()}
+else{try{const data=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(data))rows=data.filter(r=>r&&typeof r.title==='string'&&typeof r.id==='string')}catch(e){msg('','No se pudo leer el almacenamiento local.')} $('storageNote').textContent='GitHub Pages · Datos locales de este navegador. Exporta una copia para conservarlos.';render()}
 </script></body></html>
