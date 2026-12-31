@@ -178,7 +178,8 @@ $('form').onsubmit=e=>{
  e.preventDefault();if(busy)return;
  let r={title:$('title').value.trim()};if(!r.title){$('formError').textContent='Escribe el nombre.';return}
  if(connected){
- r.state=$('mediaState').value;r.launch=$('launch').value;r.completed=$('completed').value;
+ r.state=$('mediaState').value;r.launch=$('launch').value;
+ if(!editing||$('completed').value!==(editing.completed||'').slice(0,10))r.completed=$('completed').value;
  const scores=readRubric();rubricKeys.forEach(k=>{if(!editing||scores[k]!==editing[k])r[k]=scores[k]});
  busySet(true);google.script.run.withSuccessHandler(saved=>{busySet(false);accept(saved)}).withFailureHandler(err=>{busySet(false);$('formError').textContent='Revisa Notion antes de repetir el guardado. '+(err.message||err)}).saveSeries(editing?.id||'',r);
  }else{
