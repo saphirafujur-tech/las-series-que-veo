@@ -69,3 +69,56 @@ function saveSeries(id,r){
  return row_(page);
 }
 function testSeriesConnection(){const rows=listSeries();console.log('Conexión correcta. Series: '+rows.length);}
+
+
+// Episodios guardados como subpáginas de cada serie. Solo se modifican los bloques propios.
+const EP_MARKER = 'Las series que veo · Episodio v1';
+function normId_(id){return String(id||'').replace(/-/g,'').toLowerCase();}
+function validId_(id){if(!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(String(id)))throw new Error('ID no válido.');return id;}
+function seriesPage_(id){
+ const p=notion_('pages/'+validId_(id),'get');
+ if(normId_((p.parent||{}).data_source_id)!==normId_(source_())||((((p.properties||{}).Tipo||{}).select||{}).name!=='Serie'))throw new Error('La ficha no pertenece a las series.');
+ return p;
+}
+function children_(id){
+ const out=[];let cursor;
+ do{const r=notion_('blocks/'+validId_(id)+'/children?page_size=100'+(cursor?'&start_cursor='+encodeURIComponent(cursor):''),'get');out.push(...(r.results||[]));cursor=r.has_more?r.next_cursor:null;}while(cursor);
+ return out;
+}
+function epText_(a){return (a||[]).map(x=>x.plain_text||((x.text||{}).content)||'').join('');}
+function epRich_(s){const a=[];s=String(s||'');for(let i=0;i<s.length;i+=1900)a.push({type:'text',text:{content:s.slice(i,i+1900)}});return a;}
+function epRead_(id){
+ const blocks=children_(id);
+ const first=blocks[0],meta=blocks[1],summary=blocks[2];
+ if(!first||first.type!=='paragraph'||epText_(first.paragraph.rich_text)!==EP_MARKER||!meta||meta.type!=='code'||!summary||summary.type!=='paragraph')return null;
+ let m;try{m=JSON.parse(epText_(meta.code.rich_text));}catch(e){return null;}
+ if(m.version!==1)return null;
+ return {id:id,season:m.season,number:m.number,title:m.title||'',watched:!!m.watched,summary:epText_(summary.paragraph.rich_text),metaId:meta.id,summaryId:summary.id};
+}
+function listEpisodes(seriesId){
+ seriesPage_(seriesId);
+ return children_(seriesId).filter(b=>b.type==='child_page').map(b=>epRead_(b.id)).filter(Boolean).sort((a,b)=>a.season-b.season||a.number-b.number);
+}
+function saveEpisode(seriesId,episode){
+ seriesPage_(seriesId);
+ const season=Number(episode.season),number=Number(episode.number),title=String(episode.title||'').trim(),summary=String(episode.summary||'').trim();
+ if(!Number.isInteger(season)||season<1||season>999||!Number.isInteger(number)||number<1||number>999)throw new Error('Temporada y capítulo deben ser números enteros positivos.');
+ if(title.length>150||summary.length>20000)throw new Error('El título admite 150 caracteres y el resumen 20.000.');
+ const meta={version:1,season:season,number:number,title:title,watched:!!episode.watched};
+ const pageTitle='T'+season+' · E'+String(number).padStart(2,'0')+(title?' — '+title:'');
+ if(episode.id){
+  const p=notion_('pages/'+validId_(episode.id),'get');
+  if(normId_((p.parent||{}).page_id)!==normId_(seriesId))throw new Error('El capítulo no pertenece a esta serie.');
+  const existing=epRead_(episode.id);if(!existing)throw new Error('No se reconoce el formato de este capítulo.');
+  notion_('pages/'+episode.id,'patch',{properties:{title:{type:'title',title:epRich_(pageTitle)}}});
+  notion_('blocks/'+existing.metaId,'patch',{code:{language:'json',rich_text:epRich_(JSON.stringify(meta))}});
+  notion_('blocks/'+existing.summaryId,'patch',{paragraph:{rich_text:epRich_(summary)}});
+  return epRead_(episode.id);
+ }
+ const p=notion_('pages','post',{parent:{type:'page_id',page_id:seriesId},properties:{title:{type:'title',title:epRich_(pageTitle)}},children:[
+  {object:'block',type:'paragraph',paragraph:{rich_text:epRich_(EP_MARKER)}},
+  {object:'block',type:'code',code:{language:'json',rich_text:epRich_(JSON.stringify(meta))}},
+  {object:'block',type:'paragraph',paragraph:{rich_text:epRich_(summary)}}
+ ]});
+ return epRead_(p.id);
+}
