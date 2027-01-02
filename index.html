@@ -47,7 +47,21 @@ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);bo
 <label for="cover">URL HTTPS de carátula</label><input id="cover" type="url" placeholder="https://…"><small id="coverHelp">Opcional</small>
 <p id="formError" class="error" role="alert"></p>
 <div class="actions"><button class="primary" id="save" type="submit">Guardar</button><button id="cancel" type="button">Cancelar</button><a id="notion" class="button" target="_blank" rel="noopener" hidden>Abrir en Notion</a></div>
+<button type="button" id="episodesOpen" hidden>📺 Capítulos y resúmenes</button>
 </form></dialog>
+<dialog id="episodesDialog"><h2 id="episodesHeading">Capítulos</h2>
+<p class="muted">Guarda tus resúmenes por temporada y capítulo en Notion.</p>
+<div id="episodeList"></div>
+<form id="episodeForm">
+<h3 id="episodeFormTitle">Añadir capítulo</h3>
+<label for="epSeason">Temporada</label><input id="epSeason" type="number" min="1" max="999" required value="1">
+<label for="epNumber">Capítulo</label><input id="epNumber" type="number" min="1" max="999" required value="1">
+<label for="epTitle">Título (opcional)</label><input id="epTitle" maxlength="150">
+<label class="check"><input id="epWatched" type="checkbox"> Visto</label>
+<label for="epSummary">Resumen del capítulo</label><textarea id="epSummary" rows="6" maxlength="20000" placeholder="Escribe aquí tu resumen…"></textarea>
+<p id="epError" class="error" role="alert"></p>
+<div class="actions"><button type="submit" class="primary" id="epSave">Guardar capítulo</button><button type="button" id="epReset">Nuevo capítulo</button></div>
+</form><button type="button" id="epClose">Cerrar</button></dialog>
 <script>
 const $=id=>document.getElementById(id);
 const connected=typeof google!=='undefined'&&!!google.script&&!!google.script.run;
@@ -170,7 +184,7 @@ function open(r){
  $('genres').querySelectorAll('input').forEach(c=>c.checked=!!r?.genres?.includes(c.value));
  }
  $('notion').hidden=!(connected&&url(r?.url));if(connected&&url(r?.url))$('notion').href=url(r.url);
- $('formError').textContent='';$('editor').showModal();
+ $('episodesOpen').hidden=!r?.id;$('formError').textContent='';$('editor').showModal();
 }
 function busySet(v){busy=v;$('save').disabled=v;$('cancel').disabled=v}
 function accept(r){let i=rows.findIndex(x=>x.id===r.id);if(i<0)rows.unshift(r);else rows[i]=r;$('editor').close();render();msg(connected?'Guardado en Notion.':'Guardado en este navegador.')}
@@ -184,7 +198,7 @@ $('form').onsubmit=e=>{
  busySet(true);google.script.run.withSuccessHandler(saved=>{busySet(false);accept(saved)}).withFailureHandler(err=>{busySet(false);$('formError').textContent='Revisa Notion antes de repetir el guardado. '+(err.message||err)}).saveSeries(editing?.id||'',r);
  }else{
  const cover=$('cover').value.trim();if(cover&&!url(cover)){$('formError').textContent='La carátula necesita una URL HTTPS válida.';return}
- Object.assign(r,readRubric(),{completed:$('completed').value,id:editing?.id||(typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover,genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)});
+ Object.assign(r,readRubric(),{episodes:editing?.episodes||[],completed:$('completed').value,id:editing?.id||(typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)),year:$('year').value?Number($('year').value):null,platform:$('platformEdit').value,rating:$('rating').value,seen:$('seenEdit').checked,favorite:$('favEdit').checked,date:$('date').value,cover,genres:[...$('genres').querySelectorAll('input:checked')].map(c=>c.value)});
  try{const next=rows.slice(),i=next.findIndex(x=>x.id===r.id);if(i<0)next.unshift(r);else next[i]=r;localStorage.setItem(key,JSON.stringify(next));accept(r)}catch(e){$('formError').textContent='No se pudo guardar en el navegador.'}
  }
 };
@@ -197,10 +211,64 @@ $('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
  const data=JSON.parse(await file.text());if(!Array.isArray(data)||!data.every(r=>r&&typeof r.id==='string'&&typeof r.title==='string'&&Array.isArray(r.genres)))throw new Error('Copia no válida.');
  if(connected){msg('La importación solo está disponible en modo local.');return}
  if(!confirm('¿Sustituir las fichas locales?'))return;
- const clean=data.map(r=>({id:r.id,title:r.title.slice(0,250),year:Number(r.year)||null,platform:String(r.platform||''),rating:String(r.rating||''),seen:!!r.seen,favorite:!!r.favorite,date:String(r.date||''),completed:/^\d{4}-\d{2}-\d{2}$/.test(r.completed||'')?r.completed:'',cover:url(r.cover),genres:r.genres.filter(g=>genres.includes(g)),...Object.fromEntries(rubricKeys.map(k=>[k,typeof r[k]==='number'&&r[k]>=1&&r[k]<=5?r[k]:null]))}));
+ const clean=data.map(r=>({id:r.id,title:r.title.slice(0,250),year:Number(r.year)||null,platform:String(r.platform||''),rating:String(r.rating||''),seen:!!r.seen,favorite:!!r.favorite,date:String(r.date||''),completed:/^\d{4}-\d{2}-\d{2}$/.test(r.completed||'')?r.completed:'',cover:url(r.cover),genres:r.genres.filter(g=>genres.includes(g)),episodes:Array.isArray(r.episodes)?r.episodes.filter(e=>e&&typeof e.id==='string'&&Number.isInteger(e.season)&&e.season>0&&Number.isInteger(e.number)&&e.number>0).map(e=>({id:e.id,season:e.season,number:e.number,title:String(e.title||'').slice(0,150),summary:String(e.summary||'').slice(0,20000),watched:!!e.watched})):[],...Object.fromEntries(rubricKeys.map(k=>[k,typeof r[k]==='number'&&r[k]>=1&&r[k]<=5?r[k]:null]))}));
  localStorage.setItem(key,JSON.stringify(clean));rows=clean;render();msg('Copia importada.');
  }catch(err){msg('',err.message)}finally{e.target.value=''}};
 function refresh(){msg('Consultando Notion…');$('reload').disabled=true;google.script.run.withSuccessHandler(data=>{rows=data;$('reload').disabled=false;render();msg('Series cargadas de Media.')}).withFailureHandler(e=>{$('reload').disabled=false;msg('','Error de Notion: '+(e.message||e))}).listSeries()}
+// Capítulos en Notion
+let epSeries=null,epEditing=null,epItems=[],epBusy=false;
+function epCall(name,...args){
+ return new Promise((resolve,reject)=>google.script.run.withSuccessHandler(resolve).withFailureHandler(e=>reject(new Error(e.message||String(e))))[name](...args));
+}
+function epClear(){
+ epEditing=null;$('episodeFormTitle').textContent='Añadir capítulo';
+ $('epSeason').value=epItems.length?epItems[epItems.length-1].season:1;
+ const season=Number($('epSeason').value);
+ $('epNumber').value=Math.min(999,Math.max(0,...epItems.filter(x=>x.season===season).map(x=>x.number))+1);
+ $('epTitle').value='';$('epSummary').value='';$('epWatched').checked=false;$('epError').textContent='';
+}
+function epEdit(e){
+ epEditing=e;$('episodeFormTitle').textContent='Editar capítulo';
+ $('epSeason').value=e.season;$('epNumber').value=e.number;$('epTitle').value=e.title;
+ $('epSummary').value=e.summary;$('epWatched').checked=e.watched;$('epError').textContent='';$('epTitle').focus();
+}
+function epRender(){
+ const box=$('episodeList');box.replaceChildren();
+ if(!epItems.length){box.append(el('p','Todavía no hay capítulos guardados.','muted'));return}
+ let season=0;
+ epItems.forEach(e=>{
+  if(e.season!==season){season=e.season;box.append(el('h3','Temporada '+season))}
+  const card=el('div',null,'info');card.style.cssText='border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:12px';
+  card.append(el('strong','Capítulo '+e.number+(e.title?' · '+e.title:'')));
+  if(e.watched)card.append(el('small',' · Visto'));
+  const details=el('details');const summary=el('p',e.summary||'Sin resumen.');summary.style.whiteSpace='pre-wrap';
+  details.append(el('summary','Leer resumen'),summary);
+  const edit=el('button','Editar resumen');edit.type='button';edit.onclick=()=>epEdit(e);card.append(details,edit);box.append(card);
+ });
+}
+$('episodesOpen').onclick=async()=>{
+ if(!editing?.id)return;
+ epSeries=editing.id;epItems=[];epEditing=null;epBusy=true;
+ $('episodesHeading').textContent='Capítulos · '+editing.title;
+ $('episodeList').textContent='Cargando capítulos…';$('epSave').disabled=true;$('epClose').disabled=true;
+ $('episodesDialog').showModal();
+ try{epItems=connected?await epCall('listEpisodes',epSeries):[...(editing.episodes||[])];epRender();epClear()}
+ catch(e){$('episodeList').textContent='No se pudieron cargar los capítulos.';$('epError').textContent=e.message}
+ finally{epBusy=false;$('epSave').disabled=!$('episodeList').childElementCount;$('epClose').disabled=false}
+};
+$('epReset').onclick=()=>{if(!epBusy)epClear()};
+$('epClose').onclick=()=>{if(!epBusy)$('episodesDialog').close()};
+$('episodesDialog').addEventListener('cancel',e=>{if(epBusy)e.preventDefault()});
+$('episodeForm').onsubmit=async e=>{
+ e.preventDefault();if(epBusy)return;
+ const data={id:epEditing?.id||'',season:Number($('epSeason').value),number:Number($('epNumber').value),title:$('epTitle').value,summary:$('epSummary').value,watched:$('epWatched').checked};
+ if(epItems.some(x=>x.id!==data.id&&x.season===data.season&&x.number===data.number)){$('epError').textContent='Ya existe ese capítulo en la temporada.';return}
+ epBusy=true;$('epSave').disabled=true;$('epClose').disabled=true;$('epError').textContent='Guardando…';
+ try{let saved;if(connected){saved=await epCall('saveEpisode',epSeries,data)}else{saved={...data,id:data.id||(typeof crypto.randomUUID==='function'?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2))}}
+ epItems=epItems.filter(x=>x.id!==saved.id);epItems.push(saved);epItems.sort((a,b)=>a.season-b.season||a.number-b.number);if(!connected){const row=rows.find(x=>x.id===epSeries);const old=row.episodes;row.episodes=epItems;try{localStorage.setItem(key,JSON.stringify(rows))}catch(err){row.episodes=old;throw err}editing=row;}epRender();epClear();$('epError').textContent=connected?'Capítulo guardado en Notion.':'Capítulo guardado en este navegador.'}
+ catch(err){$('epError').textContent='Revisa los capítulos antes de repetir el guardado. '+err.message}
+ finally{epBusy=false;$('epSave').disabled=false;$('epClose').disabled=false}
+};
 if(connected){$('reload').hidden=false;$('reload').onclick=refresh;$('storageNote').textContent='Apps Script · Datos de Media, tipo Serie.';refresh()}
 else{try{const data=JSON.parse(localStorage.getItem(key)||'[]');if(Array.isArray(data))rows=data.filter(r=>r&&typeof r.title==='string'&&typeof r.id==='string')}catch(e){msg('','No se pudo leer el almacenamiento local.')} $('storageNote').textContent='GitHub Pages · Datos locales de este navegador. Exporta una copia para conservarlos.';render()}
 </script></body></html>
